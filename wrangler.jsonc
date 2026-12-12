@@ -1,0 +1,35 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "airaccount-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat_do_not_populate_process_env"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "aa-relay.aastar.io", "custom_domain": true }],
+  "durable_objects": {
+    "bindings": [{ "name": "RELAYS", "class_name": "ChainRelay" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChainRelay"] }],
+  "vars": {
+    "ENABLED_CHAINS": "11155111",
+    "RPC_URL_11155111": "https://ethereum-sepolia-rpc.publicnode.com",
+    "RPC_URL_10": "https://mainnet.optimism.io",
+    "DAILY_CAP_11155111": "100",
+    "DAILY_CAP_10": "10",
+    "PER_CLIENT_DAILY_CAP": "50",
+    "RATE_PER_MINUTE": "20",
+    "STUCK_AFTER_SECONDS": "600",
+    "DAILY_BUDGET_WEI_11155111": "20000000000000000",
+    "DAILY_BUDGET_WEI_10": "2000000000000000",
+    "MAX_TX_COST_WEI_11155111": "10000000000000000",
+    "MAX_TX_COST_WEI_10": "300000000000000",
+    "MAX_GAS": "8000000",
+    "MAX_FEE_GWEI_11155111": "30",
+    "MAX_FEE_GWEI_10": "0.1",
+    "MIN_BALANCE_WEI_11155111": "10000000000000000",
+    "MIN_BALANCE_WEI_10": "1000000000000000",
+    "PAUSED": "false",
+    "ALLOWED_DEV_ORIGINS": ""
+  }
+}
