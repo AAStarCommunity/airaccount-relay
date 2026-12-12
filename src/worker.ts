@@ -1,0 +1,101 @@
+import { chains, getConfig, Rejection, type ChainId, type Env, type Failure } from './config'
+import { authenticate, checkOrigin, validate } from './policy'
+import { balance } from './upstream'
+
+async function health(env: Env, id: ChainId) {
+  const status = {
+    enabled: false, relay: null as string | null, balanceOk: null as boolean | null,
+    pending: null as number | null, reason: null as string | null,
+  }
+  try {
+    const config = getConfig(env, id)
+    status.enabled = true
+    status.relay = config.account.address
+    status.pending = await env.RELAYS.getByName(String(id)).pendingCount()
+    status.balanceOk = (await balance(config)) >= config.minBalance
+    if (!status.balanceOk) status.reason = 'Relay balance below minimum'
+  } catch (error) {
+    status.reason = error instanceof Rejection ? error.message : 'Health check unavailable'
+  }
+  return [id, status] as const
+}
+
+async function readBody(request: Request) {
+  const reader = request.body?.getReader()
+  if (!reader) throw new Rejection(-32700, 'Missing JSON')
+  const bytes = new Uint8Array(64 * 1024)
+  let offset = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (offset + value.length > bytes.length) {
+      await reader.cancel()
+      throw new Rejection(-32600, 'Request too large')
+    }
+    bytes.set(value, offset)
+    offset += value.length
+  }
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes.subarray(0, offset))) as unknown
+  } catch {
+    throw new Rejection(-32700, 'Invalid JSON')
+  }
+}
+
+async function handle(request: Request, env: Env, chainId?: ChainId) {
+  let id: string | number | null = null
+  let client: string | null = null
+  let owner: string | null = null
+  let action = 'rpc'
+  function reply(body: { result: unknown } | { error: Failure }, status = 200) {
+    const error = 'error' in body ? body.error : null
+    const txHash = 'result' in body && action === 'eth_sendTransaction' ? body.result : error?.data?.txHash
+    console.log(JSON.stringify({
+      client, chainId: chainId ?? null, owner, action,
+      reason: error?.message ?? 'accepted', txHash: txHash ?? null,
+    }))
+    return Response.json({ jsonrpc: '2.0', id, ...body }, { status })
+  }
+  try {
+    client = await authenticate(request.headers, env)
+    checkOrigin(request.headers.get('origin'), env)
+    const body = await readBody(request)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      throw new Rejection(-32600, 'Expected a single JSON-RPC request')
+    const rpc = body as Record<string, unknown>
+    if (rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string' ||
+        !(rpc.id === null || typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isSafeInteger(rpc.id))))
+      throw new Rejection(-32600, 'Invalid JSON-RPC request')
+    id = rpc.id
+    if (!chainId) throw new Rejection(-32001, 'Unsupported chain')
+    if (!['eth_chainId', 'eth_accounts', 'eth_sendTransaction'].includes(rpc.method))
+      throw new Rejection(-32601, 'Method not found')
+    action = rpc.method
+    const config = getConfig(env, chainId)
+    if (action === 'eth_chainId') return reply({ result: '0x' + chainId.toString(16) })
+    if (action === 'eth_accounts') return reply({ result: [config.account.address] })
+    if (env.PAUSED === 'true') throw new Rejection(-32004, 'Relay paused')
+    const create = validate(rpc.params, config)
+    owner = create.owner
+    const relay = env.RELAYS.getByName(String(chainId))
+    return reply(await relay.send({ ...create, chainId, client }))
+  } catch (error) {
+    const failure = error instanceof Rejection ? error.toFailure() : { code: -32603, message: 'Internal error' }
+    return reply({ error: failure }, failure.code === -32002 ? 401 : failure.code === -32003 ? 403 : 200)
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const path = new URL(request.url).pathname
+    if (request.method === 'GET' && path === '/health') {
+      const items = await Promise.all(chains.map(id => health(env, id)))
+      return Response.json({ paused: env.PAUSED === 'true', chains: Object.fromEntries(items) },
+        { headers: { 'cache-control': 'no-store' } })
+    }
+    const match = /^\/rpc\/(\d+)$/.exec(path)
+    if (request.method === 'POST' && match)
+      return handle(request, env, chains.find(id => String(id) === match[1]))
+    return new Response('Not found', { status: 404 })
+  },
+} satisfies ExportedHandler<Env>
