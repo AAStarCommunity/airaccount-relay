@@ -9,7 +9,7 @@
     "deploy": "wrangler deploy"
   },
   "dependencies": {
-    "@aastar/sdk": "^0.45.0",
+    "@aastar/sdk": "0.46.0-rc.3",
     "viem": "^2.58.13"
   },
   "devDependencies": {

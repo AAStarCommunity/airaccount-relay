@@ -61,8 +61,7 @@ if (!prepared.alreadyDeployed) {
 
 ## 当前限制（2026-12-12）
 
-- **SDK 0.45.0 的 KMS 两阶段建号在 Sepolia 上签不出有效签名**：它本地算的 configHash 只编了 8 个字段，工厂 0.31.0/0.33.0 是 10 个（aastar-sdk#494，main 已修，待发版）。发版前，调用方请从工厂的 `hashCreateAccount` view 读摘要再签（`scripts/e2e-sepolia.mjs` 就是这么做的）。
-- **SDK 发版后要同步升级本中继**：新版本把 Sepolia canonical 工厂换成 v0.33.0（`0x2A5c…`）。中继只放行它所依赖 SDK 版本登记的工厂，调用方和中继的 SDK 版本必须一致。
+- **中继与调用方的 SDK 版本要一致**：中继只放行它所依赖的 SDK 版本登记的工厂。当前依赖 `@aastar/sdk@0.46.0-rc.3`，Sepolia 工厂是 v0.33.0（`0x2A5cf40c…`）。0.45.0 及更早的 SDK 指向旧工厂，且算出的建号摘要无效（aastar-sdk#494，rc.3 已修）。
 - **只适合小余额热钱包**：对账依赖单一上游 RPC 的回答。RPC 出错或被控制时，nonce 可能需要人工处理，预算也可能被绕过。OP 主网启用前还要完成第二轮评审余下的加固。
 
 ## 防护与边界
