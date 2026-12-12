@@ -1,4 +1,5 @@
 // Node 24 adapters for the two Cloudflare APIs used by the handlers.
+import { readFileSync } from 'node:fs'
 import { timingSafeEqual } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -19,7 +20,12 @@ export function sqlite() {
   }
   return {
     close: () => db.close(),
-    pendingHash: () => db.prepare("SELECT txHash FROM sends WHERE status='pending'").get()?.txHash,
+    rows: () => db.prepare('SELECT * FROM sends ORDER BY nonce').all(),
     storage: { sql, sync: async () => {} },
   }
+}
+
+export function deployment() {
+  const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8')
+  return { vars: JSON.parse(read('wrangler.jsonc')).vars, readme: read('README.md') }
 }

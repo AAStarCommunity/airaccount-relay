@@ -1,21 +1,18 @@
-import { chains, getConfig, Rejection, type ChainId, type Env, type Failure } from './config'
+import { chains, getConfig, paused, Rejection, type ChainId, type Env, type Failure } from './config'
 import { authenticate, checkOrigin, validate } from './policy'
-import { balance } from './upstream'
+import { checkChain, simulate } from './upstream'
 
 async function health(env: Env, id: ChainId) {
-  const status = {
-    enabled: false, relay: null as string | null, balanceOk: null as boolean | null,
-    pending: null as number | null, reason: null as string | null,
-  }
+  const status = { enabled: false, relay: null as string | null, degraded: false, pending: null as number | null }
   try {
     const config = getConfig(env, id)
     status.enabled = true
     status.relay = config.account.address
-    status.pending = await env.RELAYS.getByName(String(id)).pendingCount()
-    status.balanceOk = (await balance(config)) >= config.minBalance
-    if (!status.balanceOk) status.reason = 'Relay balance below minimum'
-  } catch (error) {
-    status.reason = error instanceof Rejection ? error.message : 'Health check unavailable'
+    const snapshot = await env.RELAYS.getByName(String(id)).health(id)
+    status.pending = snapshot.pending
+    status.degraded = snapshot.degraded
+  } catch {
+    status.degraded = status.enabled
   }
   return [id, status] as const
 }
@@ -58,6 +55,8 @@ async function handle(request: Request, env: Env, chainId?: ChainId) {
   }
   try {
     client = await authenticate(request.headers, env)
+    const relay = chainId && env.RELAYS.getByName(String(chainId))
+    const allowed = !relay || await relay.attempt(client)
     checkOrigin(request.headers.get('origin'), env)
     const body = await readBody(request)
     if (!body || typeof body !== 'object' || Array.isArray(body))
@@ -67,18 +66,31 @@ async function handle(request: Request, env: Env, chainId?: ChainId) {
         !(rpc.id === null || typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isSafeInteger(rpc.id))))
       throw new Rejection(-32600, 'Invalid JSON-RPC request')
     id = rpc.id
-    if (!chainId) throw new Rejection(-32001, 'Unsupported chain')
+    if (!allowed) throw new Rejection(-32022, 'Client rate limit reached')
+    if (!chainId || !relay) throw new Rejection(-32001, 'Unsupported chain')
     if (!['eth_chainId', 'eth_accounts', 'eth_sendTransaction'].includes(rpc.method))
       throw new Rejection(-32601, 'Method not found')
     action = rpc.method
     const config = getConfig(env, chainId)
     if (action === 'eth_chainId') return reply({ result: '0x' + chainId.toString(16) })
     if (action === 'eth_accounts') return reply({ result: [config.account.address] })
-    if (env.PAUSED === 'true') throw new Rejection(-32004, 'Relay paused')
+    if (paused(env)) throw new Rejection(-32004, 'Relay paused')
     const create = validate(rpc.params, config)
     owner = create.owner
-    const relay = env.RELAYS.getByName(String(chainId))
-    return reply(await relay.send({ ...create, chainId, client }))
+    const authorization = request.headers.get('authorization')!
+    try {
+      await checkChain(config)
+      await simulate(config, create.data)
+    } catch (error) {
+      // A mined createAccount may now revert. Preserve idempotent error responses.
+      const existing = await relay.occupied(create.owner, authorization)
+      if (existing) return reply({ error: existing })
+      if (error instanceof Rejection) throw error
+      throw new Rejection(-32010, 'Relay unavailable')
+    }
+    return reply(await relay.send({
+      chainId, params: rpc.params, owner: create.owner, authorization,
+    }))
   } catch (error) {
     const failure = error instanceof Rejection ? error.toFailure() : { code: -32603, message: 'Internal error' }
     return reply({ error: failure }, failure.code === -32002 ? 401 : failure.code === -32003 ? 403 : 200)
@@ -90,7 +102,7 @@ export default {
     const path = new URL(request.url).pathname
     if (request.method === 'GET' && path === '/health') {
       const items = await Promise.all(chains.map(id => health(env, id)))
-      return Response.json({ paused: env.PAUSED === 'true', chains: Object.fromEntries(items) },
+      return Response.json({ paused: paused(env), chains: Object.fromEntries(items) },
         { headers: { 'cache-control': 'no-store' } })
     }
     const match = /^\/rpc\/(\d+)$/.exec(path)

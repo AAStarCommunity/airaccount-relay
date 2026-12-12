@@ -59,7 +59,10 @@ function decode(data: Hex): Create {
 export function validate(params: unknown, config: Config): Create {
   if (!Array.isArray(params) || params.length !== 1 || !params[0] || typeof params[0] !== 'object')
     throw new Rejection(-32602, 'Expected one transaction')
-  const { from, to, value, data } = params[0] as Record<string, unknown>
+  const { from, to, value, data, chainId } = params[0] as Record<string, unknown>
+  if (chainId !== undefined && chainId !== config.id &&
+      !(typeof chainId === 'string' && /^(0x[0-9a-f]+|[0-9]+)$/i.test(chainId) && BigInt(chainId) === BigInt(config.id)))
+    throw new Rejection(-32602, 'Chain ID must match route')
   if (typeof from !== 'string' || from.toLowerCase() !== config.account.address.toLowerCase())
     throw new Rejection(-32602, 'From must be the relay')
   if (typeof to !== 'string' || to.toLowerCase() !== config.factory.toLowerCase())

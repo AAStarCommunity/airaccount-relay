@@ -6,6 +6,7 @@ import type { ChainRelay } from './index'
 export const chains = [11155111, 10] as const
 export type ChainId = typeof chains[number]
 type ChainSetting = 'DEPLOYER_KEY' | 'RPC_URL' | 'DAILY_CAP' | 'MIN_BALANCE_WEI' | 'MAX_FEE_GWEI'
+  | 'DAILY_BUDGET_WEI' | 'MAX_TX_COST_WEI'
 export type Env = Partial<Record<`${ChainSetting}_${ChainId}`, string>> & {
   RELAYS: DurableObjectNamespace<ChainRelay>
   ENABLED_CHAINS?: string
@@ -14,6 +15,8 @@ export type Env = Partial<Record<`${ChainSetting}_${ChainId}`, string>> & {
   PAUSED?: string
   PER_CLIENT_DAILY_CAP?: string
   MAX_GAS?: string
+  RATE_PER_MINUTE?: string
+  STUCK_AFTER_SECONDS?: string
 }
 
 export type Failure = { code: number, message: string, data?: { txHash: Hex } }
@@ -30,7 +33,11 @@ export function list(value?: string) {
   return (value ?? '').split(',').map(s => s.trim()).filter(Boolean)
 }
 
-function integer(value?: string) {
+export function paused(env: Env) {
+  return env.PAUSED !== 'false'
+}
+
+export function integer(value?: string) {
   if (!value || !/^\d+$/.test(value)) throw new Error()
   return BigInt(value)
 }
@@ -53,6 +60,9 @@ export function getConfig(env: Env, id: ChainId) {
       id, account, url, factory,
       maxFee: parseGwei(fee),
       maxGas: integer(env.MAX_GAS ?? '2000000'),
+      dailyBudget: integer(env[`DAILY_BUDGET_WEI_${id}`] ?? (id === 10 ? '2000000000000000' : '20000000000000000')),
+      maxCost: integer(env[`MAX_TX_COST_WEI_${id}`] ?? (id === 10 ? '300000000000000' : '10000000000000000')),
+      stuckAfter: integer(env.STUCK_AFTER_SECONDS ?? '600'),
       minBalance: integer(env[`MIN_BALANCE_WEI_${id}`]),
       dailyCap: integer(env[`DAILY_CAP_${id}`]),
       clientCap: integer(env.PER_CLIENT_DAILY_CAP),
