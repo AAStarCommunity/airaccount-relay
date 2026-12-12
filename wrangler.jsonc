@@ -6,7 +6,7 @@
   "compatibility_flags": ["nodejs_compat_do_not_populate_process_env"],
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{ "pattern": "relay.aastar.io", "custom_domain": true }],
+  "routes": [{ "pattern": "aa-relay.aastar.io", "custom_domain": true }],
   "durable_objects": {
     "bindings": [{ "name": "RELAYS", "class_name": "ChainRelay" }]
   },
@@ -24,7 +24,7 @@
     "DAILY_BUDGET_WEI_10": "2000000000000000",
     "MAX_TX_COST_WEI_11155111": "10000000000000000",
     "MAX_TX_COST_WEI_10": "300000000000000",
-    "MAX_GAS": "2000000",
+    "MAX_GAS": "8000000",
     "MAX_FEE_GWEI_11155111": "30",
     "MAX_FEE_GWEI_10": "0.1",
     "MIN_BALANCE_WEI_11155111": "10000000000000000",

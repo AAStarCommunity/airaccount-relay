@@ -1,6 +1,6 @@
 # airaccount-relay
 
-`relay.aastar.io` 为 Passport、YAA 等服务端调用方支付 AirAccount 建号交易的 gas。用户通过 KMS 对 SDK 生成的 `CREATE_ACCOUNT` 摘要做 EIP-191 签名。AirAccount v0.22+ 工厂的 relay 模式允许第三方提交这份授权。中继只签外层交易，工厂负责验证用户签名、`createNonces[owner]` 和 `deadline`。
+`aa-relay.aastar.io` 为 Passport、YAA 等服务端调用方支付 AirAccount 建号交易的 gas。用户通过 KMS 对 SDK 生成的 `CREATE_ACCOUNT` 摘要做 EIP-191 签名。AirAccount v0.22+ 工厂的 relay 模式允许第三方提交这份授权。中继只签外层交易，工厂负责验证用户签名、`createNonces[owner]` 和 `deadline`。
 
 一个 Cloudflare Worker 服务两条链，每条链一个 SQLite Durable Object（DO）。默认仅开放 Sepolia（11155111）。SDK 0.45.0 中 OP 主网（10）的工厂地址仍是零地址，启用开关也无法代发。
 
@@ -16,7 +16,7 @@ function relayWallet(relayAddress: Address, token: string) {
   return createWalletClient({
     chain: sepolia,
     account: relayAddress, // JSON-RPC account，只提供中继地址
-    transport: http(`https://relay.aastar.io/rpc/${sepolia.id}`, {
+    transport: http(`https://aa-relay.aastar.io/rpc/${sepolia.id}`, {
       fetchOptions: { headers: { Authorization: `Bearer ${token}` } },
       batch: false,
       retryCount: 0,
@@ -71,7 +71,7 @@ if (!prepared.alreadyDeployed) {
 
 ## 配置
 
-单个 `wrangler.jsonc` 配置自定义域名 `relay.aastar.io`、`RELAYS` 绑定和 `v1` SQLite migration。下表中 `*` 为十进制链 ID。金额和次数写成字符串，按链的默认值依次为 Sepolia / OP。以下是初始限制，投产前按预算调整。
+单个 `wrangler.jsonc` 配置自定义域名 `aa-relay.aastar.io`、`RELAYS` 绑定和 `v1` SQLite migration。下表中 `*` 为十进制链 ID。金额和次数写成字符串，按链的默认值依次为 Sepolia / OP。以下是初始限制，投产前按预算调整。
 
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
@@ -83,7 +83,7 @@ if (!prepared.alreadyDeployed) {
 | STUCK_AFTER_SECONDS | 600 | 最老未终结记录达到此秒数时健康检查降级 |
 | DAILY_BUDGET_WEI_* | 20000000000000000 / 2000000000000000 | 每链 UTC 日预算，0.02 / 0.002 ETH |
 | MAX_TX_COST_WEI_* | 10000000000000000 / 300000000000000 | 单笔总预留上限，0.01 / 0.0003 ETH |
-| MAX_GAS | 2000000 | 单笔 gas 上限 |
+| MAX_GAS | 8000000 | 单笔 gas 上限（Sepolia 工厂 0.31.0 实测一次 createAccount 约 700 万 gas） |
 | MAX_FEE_GWEI_* | 30 / 0.1 | 单位 gwei，最多 9 位小数 |
 | MIN_BALANCE_WEI_* | 10000000000000000 / 1000000000000000 | 扣除全部预留后的最低余额，0.01 / 0.001 ETH |
 | PAUSED | false | 仅字符串 `"false"` 开放发送。`"true"`、缺失和其他值均暂停，保留读方法和健康检查 |
@@ -114,7 +114,7 @@ pnpm wrangler deploy --dry-run --outdir "$(mktemp -d .wrangler/dry-run.XXXXXXXX)
    pnpm wrangler secret put DEPLOYER_KEY_11155111
    pnpm wrangler secret put RELAY_CLIENT_TOKENS
    pnpm wrangler deploy
-   curl -fsS https://relay.aastar.io/health
+   curl -fsS https://aa-relay.aastar.io/health
    ```
 
 3. 核对 `chains["11155111"]` 的中继地址，确认钱包已充值、`enabled=true`、`degraded=false`、`pending=0`。核对调用方凭据和监控，再将 `PAUSED` 改回 `"false"`、重新部署并复查。暂停不会撤销已签发的交易。

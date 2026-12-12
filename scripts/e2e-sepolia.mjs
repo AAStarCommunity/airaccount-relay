@@ -1,14 +1,14 @@
 // Live Sepolia check of a deployed relay, through the SDK path real callers use:
 // a JSON-RPC deployer account whose transport is the relay.
 //   RELAY_TOKEN=<one caller token> node scripts/e2e-sepolia.mjs
-// Optional: RELAY_URL (default https://relay.aastar.io), SEPOLIA_RPC.
+// Optional: RELAY_URL (default https://aa-relay.aastar.io), SEPOLIA_RPC.
 // Spends one createAccount of relay gas. The owner is a throwaway key; it holds no funds.
-import { airAccountFactoryActions, buildCreateAccountHash, buildInitConfig, getCanonicalAddresses } from '@aastar/sdk/core'
+import { AAStarAirAccountFactoryV7ABI, airAccountFactoryActions, buildInitConfig, getCanonicalAddresses } from '@aastar/sdk/core'
 import { createPublicClient, createWalletClient, http, parseEther, toHex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { sepolia } from 'viem/chains'
 
-const RELAY_URL = (process.env.RELAY_URL ?? 'https://relay.aastar.io').replace(/\/+$/, '')
+const RELAY_URL = (process.env.RELAY_URL ?? 'https://aa-relay.aastar.io').replace(/\/+$/, '')
 const TOKEN = process.env.RELAY_TOKEN
 if (!TOKEN) throw new Error('RELAY_TOKEN is required')
 const rpc = `${RELAY_URL}/rpc/${sepolia.id}`
@@ -16,6 +16,12 @@ const headers = { Authorization: `Bearer ${TOKEN}` }
 const factory = getCanonicalAddresses(sepolia.id).airAccountFactoryV7
 const pub = createPublicClient({ chain: sepolia, transport: http(process.env.SEPOLIA_RPC ?? 'https://ethereum-sepolia-rpc.publicnode.com') })
 const factoryRead = airAccountFactoryActions(factory)(pub)
+
+// The relay's JSON-RPC error code, found anywhere in viem's cause chain.
+function rpcCode(error) {
+  for (let e = error; e; e = e.cause) if (typeof e.code === 'number' && e.code < -32000) return e.code
+  return undefined
+}
 
 async function relayCall(method, params = []) {
   const res = await fetch(rpc, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
@@ -35,7 +41,9 @@ const salt = 0n
 async function signedArgs(signer = owner) {
   const nonce = await factoryRead.createNonces({ owner: owner.address })
   const deadline = BigInt(Math.floor(Date.now() / 1000) + 600)
-  const hash = buildCreateAccountHash({ chainId: sepolia.id, factory, owner: owner.address, salt, ownerP256X, ownerP256Y, config, nonce, deadline })
+  // Read the digest from the factory itself (its public view, meant for relayers).
+  // The SDK's local buildCreateAccountHash disagrees with factory 0.31.0 on Sepolia: aastar-sdk issue filed.
+  const hash = await pub.readContract({ address: factory, abi: AAStarAirAccountFactoryV7ABI, functionName: 'hashCreateAccount', args: [owner.address, salt, config, ownerP256X, ownerP256Y, nonce, deadline] })
   const ownerSig = await signer.signMessage({ message: { raw: hash } })
   return { owner: owner.address, salt, config, ownerP256X, ownerP256Y, nonce, deadline, ownerSig }
 }
@@ -53,7 +61,7 @@ try {
   throw new Error('FAIL: forged signature was relayed')
 } catch (error) {
   if (String(error.message).startsWith('FAIL')) throw error
-  console.log('ok 1: forged signature refused:', error.shortMessage ?? error.message)
+  console.log('ok 1: forged signature refused before broadcast, code', rpcCode(error))
 }
 if (await pub.getTransactionCount({ address: relayAddress }) !== before) throw new Error('FAIL: relay nonce moved on a refused request')
 
@@ -68,5 +76,6 @@ console.log(`ok 2: deployed ${predicted} in ${txHash} (gas ${receipt.gasUsed})`)
 // 3. The same owner is not sponsored twice.
 const repeat = await (async () => { try { await send(await signedArgs()); return null } catch (e) { return e } })()
 if (!repeat) throw new Error('FAIL: second deploy for the same owner was relayed')
-console.log('ok 3: second request for the same owner refused:', repeat.shortMessage ?? repeat.message)
+if (rpcCode(repeat) !== -32020) throw new Error(`FAIL: expected -32020 Owner already sponsored, got ${rpcCode(repeat)}`)
+console.log('ok 3: second request for the same owner refused with -32020')
 console.log('e2e passed')
