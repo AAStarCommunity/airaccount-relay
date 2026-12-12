@@ -3,7 +3,7 @@
 //   RELAY_TOKEN=<one caller token> node scripts/e2e-sepolia.mjs
 // Optional: RELAY_URL (default https://aa-relay.aastar.io), SEPOLIA_RPC.
 // Spends one createAccount of relay gas. The owner is a throwaway key; it holds no funds.
-import { AAStarAirAccountFactoryV7ABI, airAccountFactoryActions, buildInitConfig, getCanonicalAddresses } from '@aastar/sdk/core'
+import { AAStarAirAccountFactoryV7ABI, airAccountFactoryActions, buildCreateAccountHash, buildInitConfig, getCanonicalAddresses } from '@aastar/sdk/core'
 import { createPublicClient, createWalletClient, http, parseEther, toHex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { sepolia } from 'viem/chains'
@@ -41,9 +41,10 @@ const salt = 0n
 async function signedArgs(signer = owner) {
   const nonce = await factoryRead.createNonces({ owner: owner.address })
   const deadline = BigInt(Math.floor(Date.now() / 1000) + 600)
-  // Read the digest from the factory itself (its public view, meant for relayers).
-  // The SDK's local buildCreateAccountHash disagrees with factory 0.31.0 on Sepolia: aastar-sdk issue filed.
-  const hash = await pub.readContract({ address: factory, abi: AAStarAirAccountFactoryV7ABI, functionName: 'hashCreateAccount', args: [owner.address, salt, config, ownerP256X, ownerP256Y, nonce, deadline] })
+  // The digest comes from the SDK (fixed in 0.46.0-rc.3, aastar-sdk#494); the factory's own view must agree.
+  const hash = buildCreateAccountHash({ chainId: sepolia.id, factory, owner: owner.address, salt, ownerP256X, ownerP256Y, config, nonce, deadline })
+  const onChain = await pub.readContract({ address: factory, abi: AAStarAirAccountFactoryV7ABI, functionName: 'hashCreateAccount', args: [owner.address, salt, config, ownerP256X, ownerP256Y, nonce, deadline] })
+  if (hash !== onChain) throw new Error(`SDK create digest ${hash} != factory ${onChain}`)
   const ownerSig = await signer.signMessage({ message: { raw: hash } })
   return { owner: owner.address, salt, config, ownerP256X, ownerP256Y, nonce, deadline, ownerSig }
 }
