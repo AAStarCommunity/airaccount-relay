@@ -61,7 +61,9 @@ try {
   throw new Error('FAIL: forged signature was relayed')
 } catch (error) {
   if (String(error.message).startsWith('FAIL')) throw error
-  console.log('ok 1: forged signature refused before broadcast, code', rpcCode(error))
+  // -32012 is the relay's simulation refusal; anything else (network, rate limit, pause) is not proof.
+  if (rpcCode(error) !== -32012) throw new Error(`FAIL: expected -32012 simulation refusal, got ${rpcCode(error)}: ${error.shortMessage ?? error.message}`)
+  console.log('ok 1: forged signature refused by simulation before broadcast (-32012)')
 }
 if (await pub.getTransactionCount({ address: relayAddress }) !== before) throw new Error('FAIL: relay nonce moved on a refused request')
 
